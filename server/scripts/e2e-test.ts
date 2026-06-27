@@ -14,7 +14,10 @@
  *   7. Read back on-chain   — registry-client `get` and assert that id, creator,
  *                             metadata (contentHash), and price match the published
  *                             resource. This is the assertion the issue requires.
- *   8. Paywall round-trip   — GET /resources/:id returns 402 unpaid and 200 paid
+ *   8. Browse → pay → access — GET /resources (catalog) lists the resource;
+ *                             GET /resources/:id returns 402 unpaid and 200 paid;
+ *                             GET /buyers/:address/payments confirms a payment
+ *                             record was recorded for the purchase (#303).
  *   9. Cleanup              — DELETE /resources/:id
  *
  * Required server-side env (see server/.env.example):
@@ -448,8 +451,19 @@ export async function runE2E(): Promise<void> {
     }
 
     if (SKIP_PAYWALL) {
-      info("E2E_SKIP_PAYWALL=1 — skipping 402 paywall round-trip");
+      info("E2E_SKIP_PAYWALL=1 — skipping browse → pay → access round-trip");
     } else {
+      startStep("Browse catalog (buyer discovers the resource, #303)");
+      const catalog = await jsonRequest<Array<{ id: string }>>("GET", "/resources?limit=100");
+      if (!catalog.ok) {
+        throw new Error(`catalog browse failed: HTTP ${catalog.status}`);
+      }
+      const listed = catalog.data?.find((r) => r.id === resource.id);
+      if (!listed) {
+        throw new Error(`published resource ${resource.id} did not appear in GET /resources`);
+      }
+      passStep(`resource discoverable via catalog (${catalog.data?.length} listed)`);
+
       startStep("Access resource without payment (expect 402)");
       const unpaid = await jsonRequest("GET", `/resources/${resource.id}`);
       if (unpaid.status !== 402) {
@@ -472,6 +486,20 @@ export async function runE2E(): Promise<void> {
       if (paidJson.url !== externalUrl) {
         throw new Error(`paid access returned url="${paidJson.url}", expected "${externalUrl}"`);
       }
+
+      startStep("Verify a payment record was recorded for this purchase");
+      const buyerPayments = await jsonRequest<Array<{ resourceId: string; amount: string }>>(
+        "GET",
+        `/buyers/${wallet.publicKey}/payments`,
+      );
+      if (!buyerPayments.ok) {
+        throw new Error(`payment history lookup failed: HTTP ${buyerPayments.status}`);
+      }
+      const record = buyerPayments.data?.find((p) => p.resourceId === resource.id);
+      if (!record) {
+        throw new Error(`no payment record found for resource ${resource.id} after paid access`);
+      }
+      passStep(`payment recorded: ${record.amount} USDC for resource ${resource.id}`);
       passStep(
         `paid access returned expected url; receipt: ${paidJson.receipt?.amount} USDC -> ${paidJson.receipt?.paidTo}`,
       );
