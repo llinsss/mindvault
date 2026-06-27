@@ -82,6 +82,8 @@ const envSchema = z.object({
   // Max distinct filter/sort/pagination combinations cached for the catalog
   // (#316). Bounds key cardinality; oldest entries are evicted (FIFO).
   CATALOG_CACHE_MAX_KEYS: z.coerce.number().int().min(1).default(200),
+  // DB queries slower than this are logged with timing + context (#306).
+  SLOW_QUERY_THRESHOLD_MS: z.coerce.number().int().min(0).default(200),
 });
 
 const parsed = envSchema.safeParse(envWithDefaults);
